@@ -658,10 +658,15 @@ function el(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=c
 
 function mount(fr,shots,o){
  o=o||{};var screens=o.screens||'screens/',files=o.files||{},loop=o.loop!==false,auto=o.autoplay!==false&&!REDUCED&&o.freeze==null;
- var reel,vfs,vids,segs,chip,tc,dir,cap,i=0,elapsed=0,last=0,playing=false,raf=0,visible=true,wanted=auto,capKey='';
+ var reel,vfs,vids,segs,chip,tc,dir,cap,i=0,elapsed=0,last=0,playing=false,raf=0,visible=true,wanted=auto,capKey='',waited=0,noauto=false;
  // where a clip comes in and how fast it plays: as filmed, from its start; or, when what the line names comes later in the clip than the shot is long
  // (o.reach: screen number to second), faster, never above 1.5 times, and if that is not enough it comes in later
- function pace(s){var r=o.reach&&o.reach[s.screen];if(!r)return[0,1];var x=Math.min(1.5,Math.max(1,r/s.len));return[Math.max(0,r-x*s.len),x]}
+ function pace(s){var r=o.reach&&o.reach[s.screen];if(!r)return[0,1];if(noauto)return[r,1];var x=Math.min(1.5,Math.max(1,r/s.len));return[Math.max(0,r-x*s.len),x]}
+ // the clip of such a shot has to be there when the words start, so they wait for it, three seconds at most; after that they go on over the still,
+ // and the clip, when it does come, shows the moment the line names. Where the browser plays nothing by itself, nothing waits
+ function late(s){var v=s.screen&&o.reach&&o.reach[s.screen]&&vids[s.screen];return !!v&&!noauto&&!v.error&&waited<3&&(v.readyState<3||v.seeking)}
+ function giveUp(s){var v=vids[s.screen];v.pause();try{v.currentTime=o.reach[s.screen]}catch(e){}}
+ function run(v,s){var p=v.play();if(p&&p.catch)p.catch(function(e){if(e&&e.name==='NotAllowedError'&&!noauto){noauto=true;if(o.reach&&o.reach[s.screen])giveUp(s)}})}
  function build(){
   fr.querySelectorAll('.reel').forEach(function(x){x.remove()});
   reel=el('div','reel'+(o.freeze!=null?' frozen':''));vfs={};vids={};
@@ -675,11 +680,11 @@ function mount(fr,shots,o){
   fr.insertBefore(reel,fr.firstChild);
  }
  function show(){
-  var s=shots[i],k;reel.dataset.kind=s.screen?'demo':'you';
+  var s=shots[i],k;waited=0;reel.dataset.kind=s.screen?'demo':'you';
   var rr=roleOf(s.k,o.role);if(rr==='shown')rr=o.role||'you';for(k in vfs)vfs[k].classList.toggle('on',!s.screen&&k===rr);
-  for(k in vids){var v=vids[k],on=+k===s.screen;v.classList.toggle('on',on);if(on){if(o.freeze==null){if(!v.src)v.src=v.dataset.src;var pc=pace(s);try{v.currentTime=pc[0]}catch(e){}v.defaultPlaybackRate=v.playbackRate=pc[1];if(playing){var p=v.play();if(p&&p.catch)p.catch(function(){})}}}else if(!v.paused)v.pause()}
+  for(k in vids){var v=vids[k],on=+k===s.screen;v.classList.toggle('on',on);if(on){if(o.freeze==null){if(!v.src)v.src=v.dataset.src;var pc=pace(s);try{v.currentTime=pc[0]}catch(e){}v.defaultPlaybackRate=v.playbackRate=pc[1];if(playing)run(v,s)}}else if(!v.paused)v.pause()}
   // have the next clip ready before its shot comes
-  for(var j=i+1;j<shots.length;j++)if(shots[j].screen){var nv=vids[shots[j].screen];if(o.freeze==null&&!nv.src){nv.preload='auto';nv.src=nv.dataset.src}break}
+  for(var j=i+1;j<shots.length;j++)if(shots[j].screen){var nv=vids[shots[j].screen];if(o.freeze==null&&!nv.src){nv.preload='auto';nv.src=nv.dataset.src;try{nv.currentTime=pace(shots[j])[0]}catch(e){}}break}
   chip.className='chip';chip.dataset.role=s.screen?'demo':roleOf(s.k,o.role);chip.lastChild.textContent=s.screen?'Screen '+s.screen:s.k;reel.dataset.role=chip.dataset.role;
   segs.forEach(function(x,n){x.classList.toggle('done',n<i);x.firstChild.style.width=n<i?'100%':'0'});
   capKey='';reel.toggleAttribute('data-text',!!s.text);dir.classList.toggle('nm',!!s.name);cap.className='cap'+(s.text?' txt':'')+(s.screen&&o.focus&&o.focus[s.screen]&&(o.focus[s.screen][1]+o.focus[s.screen][3])/640>.8?' high':'');dir.textContent=s.dir?curly(s.dir.charAt(0).toUpperCase()+s.dir.slice(1)+(/[.?]$/.test(s.dir)?'':'.')):'';cap.innerHTML='';
@@ -699,8 +704,8 @@ function mount(fr,shots,o){
   var key=c+':'+(w-base)+(held?'h':'');if(key===capKey)return;capKey=key;
   cap.innerHTML='<i>'+s._c[c].map(function(t,n){return '<span class="'+(n<=w-base?'on':'')+(n===w-base&&!held?' now':'')+'">'+t.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</span>'}).join(' ')+'</i>';
  }
- function frame(now){raf=0;if(!playing)return;elapsed+=Math.min(.25,(now-last)/1000);last=now;if(elapsed>=shots[i].len){if(i+1<shots.length||loop){i=(i+1)%shots.length;elapsed=0;show()}else{elapsed=shots[i].len;paint();pause();return}}paint();raf=requestAnimationFrame(frame)}
- function play(){wanted=true;if(playing||!visible||o.freeze!=null)return;playing=true;reel.classList.add('playing');last=performance.now();var s=shots[i];if(s.screen){var v=vids[s.screen];if(!v.src)v.src=v.dataset.src;var p=v.play();if(p&&p.catch)p.catch(function(){})}if(!raf)raf=requestAnimationFrame(frame)}
+ function frame(now){raf=0;if(!playing)return;var d=Math.min(.25,(now-last)/1000);last=now;if(late(shots[i])){waited+=d;if(waited>=3)giveUp(shots[i]);raf=requestAnimationFrame(frame);return}elapsed+=d;if(elapsed>=shots[i].len){if(i+1<shots.length||loop){i=(i+1)%shots.length;elapsed=0;show()}else{elapsed=shots[i].len;paint();pause();return}}paint();raf=requestAnimationFrame(frame)}
+ function play(){wanted=true;if(playing||!visible||o.freeze!=null)return;playing=true;reel.classList.add('playing');last=performance.now();var s=shots[i];if(s.screen){var v=vids[s.screen];if(!v.src)v.src=v.dataset.src;run(v,s)}if(!raf)raf=requestAnimationFrame(frame)}
  function halt(){playing=false;reel.classList.remove('playing');for(var k in vids)if(!vids[k].paused)vids[k].pause()}
  function pause(){wanted=false;halt()}
  function toggle(){playing?pause():play()}
